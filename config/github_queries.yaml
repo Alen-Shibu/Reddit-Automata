@@ -1,0 +1,11 @@
+repository_queries:
+  - '"hiring" developer freelance'
+  - '"internship" software developer'
+  - '"paid bounty" developer'
+issue_queries:
+  - '"looking for" developer paid'
+  - '"freelance" developer'
+  - '"internship" developer'
+  - '"paid bounty"'
+discussion_search: true
+

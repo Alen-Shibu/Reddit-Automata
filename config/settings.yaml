@@ -1,0 +1,9 @@
+collection:
+  lookback_days: 14
+  reddit_posts_per_subreddit: 50
+  github_results_per_query: 30
+classification:
+  notify_threshold: 60
+  max_text_characters: 12000
+  batch_size: 5
+

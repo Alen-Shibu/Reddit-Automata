@@ -1,0 +1,95 @@
+name: Opportunity Scanner
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: opportunity-scanner-state
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require a private repository
+        if: github.event.repository.private != true
+        run: |
+          echo "This workflow stores encrypted personal tracker data. Use a private repository."
+          exit 1
+
+      - name: Check out application
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Restore private tracker state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          mkdir -p runtime
+          mkdir -p data cv_uploads
+          git init runtime
+          git -C runtime remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          if git -C runtime fetch --depth=1 origin tracker-state; then
+            git -C runtime checkout -B tracker-state FETCH_HEAD
+            git -C runtime checkout tracker-state -- data cv_uploads 2>/dev/null || true
+          else
+            git -C runtime checkout --orphan tracker-state
+          fi
+          mkdir -p runtime/data runtime/cv_uploads
+          if [ -f runtime/data/opportunity_radar.db ]; then cp runtime/data/opportunity_radar.db data/ 2>/dev/null || true; fi
+          if [ -d runtime/cv_uploads ]; then cp -a runtime/cv_uploads/. cv_uploads/ 2>/dev/null || true; fi
+
+      - name: Run scanner
+        env:
+          DATABASE_PATH: data/opportunity_radar.db
+          CV_STORAGE_DIR: cv_uploads
+          CV_ENCRYPTION_KEY: ${{ secrets.CV_ENCRYPTION_KEY }}
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          REDDIT_USER_AGENT: ${{ vars.REDDIT_USER_AGENT || 'opportunity-radar/1.0' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          GEMINI_MAX_CALLS_PER_DAY: ${{ vars.GEMINI_MAX_CALLS_PER_DAY }}
+          GEMINI_MAX_CALLS_PER_MINUTE: ${{ vars.GEMINI_MAX_CALLS_PER_MINUTE }}
+          GEMINI_MAX_TOKENS_PER_MINUTE: ${{ vars.GEMINI_MAX_TOKENS_PER_MINUTE }}
+          NTFY_BASE_URL: ${{ vars.NTFY_BASE_URL || 'https://ntfy.sh' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          MATCH_THRESHOLD: ${{ vars.MATCH_THRESHOLD || '60' }}
+        run: python scripts/run_pipeline.py
+
+      - name: Save private tracker state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          mkdir -p runtime/data runtime/cv_uploads
+          cp -a data/. runtime/data/ 2>/dev/null || true
+          cp -a cv_uploads/. runtime/cv_uploads/ 2>/dev/null || true
+          git -C runtime config user.name "github-actions[bot]"
+          git -C runtime config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C runtime add -A
+          if ! git -C runtime diff --cached --quiet; then
+            git -C runtime commit -m "Update tracker state"
+            git -C runtime push origin HEAD:tracker-state
+          fi
+
